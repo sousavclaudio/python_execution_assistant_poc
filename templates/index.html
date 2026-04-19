@@ -1,0 +1,272 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Python Execution Assistant - POC</title>
+
+    <style>
+        :root {
+            --bg: #0f172a;
+            --card: #111827;
+            --muted: #94a3b8;
+            --text: #e5e7eb;
+            --accent: #60a5fa;
+            --border: #1f2937;
+        }
+
+        body {
+            margin: 0;
+            font-family: Arial, Helvetica, sans-serif;
+            background: linear-gradient(180deg, #0b1220, #111827);
+            color: var(--text);
+        }
+
+        .container {
+            max-width: 980px;
+            margin: 32px auto;
+            padding: 0 20px;
+        }
+
+        .card {
+            background: rgba(17, 24, 39, 0.95);
+            border: 1px solid var(--border);
+            border-radius: 16px;
+            padding: 20px;
+            box-shadow: 0 10px 30px rgba(0, 0, 0, 0.25);
+        }
+
+        h1 {
+            margin-top: 0;
+            font-size: 28px;
+        }
+
+        p {
+            color: var(--muted);
+        }
+
+        label {
+            display: block;
+            font-weight: bold;
+            margin: 16px 0 8px;
+        }
+
+        select,
+        input,
+        button {
+            width: 100%;
+            padding: 12px;
+            border-radius: 12px;
+            border: 1px solid var(--border);
+            background: #0b1220;
+            color: var(--text);
+        }
+
+        button {
+            margin-top: 12px;
+            background: var(--accent);
+            color: #08111f;
+            font-weight: bold;
+            cursor: pointer;
+            border: none;
+        }
+
+        .secondary-button {
+            background: #1f2937;
+            color: white;
+        }
+
+        .grid {
+            display: grid;
+            grid-template-columns: 1fr 1fr;
+            gap: 20px;
+        }
+
+        .status {
+            margin-top: 12px;
+            font-weight: bold;
+        }
+
+        .meta {
+            font-size: 13px;
+            color: var(--muted);
+        }
+
+        .logs {
+            background: #020617;
+            border-radius: 12px;
+            border: 1px solid var(--border);
+            padding: 12px;
+            height: 380px;
+            overflow-y: auto;
+            font-family: Consolas, monospace;
+            font-size: 13px;
+        }
+
+        .log-line {
+            margin-bottom: 4px;
+        }
+
+        .log-info {
+            color: #cbd5e1;
+        }
+
+        .log-warn {
+            color: #fbbf24;
+            font-weight: bold;
+        }
+
+        .log-error {
+            color: #f87171;
+            font-weight: bold;
+        }
+
+        @media (max-width: 800px) {
+            .grid {
+                grid-template-columns: 1fr;
+            }
+        }
+    </style>
+</head>
+
+<body>
+<div class="container">
+    <div class="card">
+        <h1>Python Execution Assistant - POC</h1>
+
+        <p>
+            Governed execution of Python scripts with real-time logs.
+        </p>
+
+        <div class="grid">
+
+            <div>
+                <label>Script</label>
+                <select id="script">
+                    {% for key, script in scripts.items() %}
+                        <option value="{{ key }}">{{ script.label }}</option>
+                    {% endfor %}
+                </select>
+
+                <div id="scriptDescription" class="meta"></div>
+
+                <label>Input (optional)</label>
+                <input id="inputValue" placeholder="Example: file.csv">
+
+                <button onclick="executeScript()">Execute</button>
+                <button class="secondary-button" onclick="clearLogs()">Clear</button>
+
+                <div id="statusText" class="status">Status: Idle</div>
+                <div id="jobText" class="meta">Job ID: -</div>
+            </div>
+
+            <div>
+                <label>Logs</label>
+                <div id="logs" class="logs">Waiting...</div>
+            </div>
+
+        </div>
+    </div>
+</div>
+
+<!-- 🔥 CORREÇÃO DO ERRO DO VS CODE -->
+<script id="scripts-data" type="application/json">
+    {{ scripts | tojson }}
+</script>
+
+<script>
+    const scripts = JSON.parse(
+        document.getElementById("scripts-data").textContent
+    );
+
+    let currentJobId = null;
+    let intervalRef = null;
+
+    const statusMap = {
+        idle: "Idle",
+        queued: "Queued",
+        running: "Running...",
+        completed: "Completed",
+        failed: "Failed"
+    };
+
+    function escapeHtml(text) {
+        return text
+            .replaceAll("&", "&amp;")
+            .replaceAll("<", "&lt;")
+            .replaceAll(">", "&gt;");
+    }
+
+    function renderLogs(logs) {
+        const container = document.getElementById("logs");
+
+        if (!logs || logs.length === 0) {
+            container.innerHTML = "Waiting...";
+            return;
+        }
+
+        container.innerHTML = logs.map(line => {
+            let css = "log-line";
+
+            if (line.includes("[INFO]")) css += " log-info";
+            else if (line.includes("[WARN]")) css += " log-warn";
+            else if (line.includes("[ERROR]")) css += " log-error";
+
+            return `<div class="${css}">${escapeHtml(line)}</div>`;
+        }).join("");
+
+        container.scrollTop = container.scrollHeight;
+    }
+
+    async function executeScript() {
+        clearInterval(intervalRef);
+
+        renderLogs(["Starting execution..."]);
+        document.getElementById("statusText").textContent = "Status: Starting...";
+
+        const response = await fetch("/execute", {
+            method: "POST",
+            headers: {"Content-Type": "application/json"},
+            body: JSON.stringify({
+                script: document.getElementById("script").value,
+                input_value: document.getElementById("inputValue").value
+            })
+        });
+
+        const data = await response.json();
+
+        if (!response.ok) {
+            renderLogs([data.error]);
+            return;
+        }
+
+        currentJobId = data.job_id;
+        document.getElementById("jobText").textContent = "Job ID: " + currentJobId;
+
+        intervalRef = setInterval(fetchStatus, 1000);
+    }
+
+    async function fetchStatus() {
+        const response = await fetch(`/status/${currentJobId}`);
+        const data = await response.json();
+
+        document.getElementById("statusText").textContent =
+            "Status: " + (statusMap[data.status] || data.status);
+
+        renderLogs(data.logs);
+
+        if (data.finished) {
+            clearInterval(intervalRef);
+        }
+    }
+
+    function clearLogs() {
+        clearInterval(intervalRef);
+        renderLogs([]);
+        document.getElementById("statusText").textContent = "Status: Idle";
+        document.getElementById("jobText").textContent = "Job ID: -";
+    }
+</script>
+
+</body>
+</html>
